@@ -241,6 +241,20 @@ def delete_guest(
     guest = db.query(Guest).filter(Guest.id == guest_id, Guest.deleted_at.is_(None)).first()
     if not guest:
         raise HTTPException(status_code=404, detail="Guest not found.")
+    has_active_booking = (
+        db.query(Booking.id)
+        .filter(
+            Booking.guest_id == guest_id,
+            Booking.deleted_at.is_(None),
+            Booking.status.in_(["inquiry", "confirmed", "checked_in"]),
+        )
+        .first()
+    )
+    if has_active_booking:
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot archive guest with active or upcoming bookings. Cancel or complete them first.",
+        )
     guest.deleted_at = datetime.now(timezone.utc)
     record_audit(db, current_user.id, "DELETE_GUEST", "guest", guest.id)
     db.commit()

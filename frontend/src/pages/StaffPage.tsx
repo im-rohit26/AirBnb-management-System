@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Edit3, Plus, UserCog } from "lucide-react";
+import { Edit3, Plus, Trash2, UserCog } from "lucide-react";
 import { apiRequest, ApiError } from "@/lib/api";
 import { invalidateQueries, useCachedQuery } from "@/lib/queryCache";
 import { formatCurrency } from "@/lib/utils";
@@ -8,6 +8,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Badge, statusBadgeVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { ConfirmDeleteDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -41,6 +42,7 @@ export function StaffPage() {
 
   const [modalOpen, setModalOpen] = useState(searchParams.get("action") === "new");
   const [editing, setEditing] = useState<StaffRow | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<StaffRow | null>(null);
 
   const [form, setForm] = useState({
     full_name: "",
@@ -134,6 +136,19 @@ export function StaffPage() {
     }
   };
 
+  const handleDeleteStaff = async () => {
+    if (!deleteTarget) return;
+    try {
+      await apiRequest(`/staff/${deleteTarget.id}`, { method: "DELETE" });
+      toast({ title: "Staff member archived" });
+      invalidateQueries(["staff:", "attendance:", "staff-payments:", "notifications:", "dashboard:", "reports:"]);
+      refetch();
+    } catch (err) {
+      toast({ variant: "error", title: "Could not delete staff member", description: err instanceof ApiError ? err.message : "" });
+      throw err;
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -192,10 +207,15 @@ export function StaffPage() {
                   <td className="py-3 px-4 text-right text-xs">{s.total_days_worked}</td>
                   <td className="py-3 px-4 text-right text-xs font-medium">{formatCurrency(s.total_paid, sym)}</td>
                   <td className="py-3 px-4"><Badge variant={statusBadgeVariant(s.employment_status)}>{s.employment_status}</Badge></td>
-                  <td className="py-3 px-4 text-right">
+                  <td className="py-3 px-4 text-right space-x-1 whitespace-nowrap">
                     {can("staff", "edit") && (
                       <Button size="sm" variant="outline" onClick={() => openModal(s)}>
                         <Edit3 className="h-3.5 w-3.5" /> Edit
+                      </Button>
+                    )}
+                    {can("staff", "delete") && (
+                      <Button size="sm" variant="ghost" title="Delete Staff Member" onClick={() => setDeleteTarget(s)}>
+                        <Trash2 className="h-3.5 w-3.5 text-red-500" />
                       </Button>
                     )}
                   </td>
@@ -255,6 +275,14 @@ export function StaffPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDeleteDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(v) => !v && setDeleteTarget(null)}
+        title={`Delete "${deleteTarget?.full_name || ""}"?`}
+        description="This employee will be archived and marked inactive. Historical attendance and salary payment records remain preserved."
+        onConfirm={handleDeleteStaff}
+      />
     </div>
   );
 }

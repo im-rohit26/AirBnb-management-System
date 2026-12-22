@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { BedDouble, Building2, Edit3, Plus, Upload } from "lucide-react";
+import { BedDouble, Building2, Edit3, Plus, Trash2, Upload } from "lucide-react";
 import { apiRequest, ApiError } from "@/lib/api";
 import { invalidateQueries, useCachedQuery } from "@/lib/queryCache";
 import { formatCurrency } from "@/lib/utils";
@@ -7,6 +7,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Badge, statusBadgeVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ConfirmDeleteDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -54,6 +55,7 @@ export function PropertiesRoomsPage() {
   const [propOpen, setPropOpen] = useState(false);
   const [roomOpen, setRoomOpen] = useState(false);
   const [editingRoom, setEditingRoom] = useState<RoomItem | null>(null);
+  const [deleteRoomTarget, setDeleteRoomTarget] = useState<RoomItem | null>(null);
 
   const [propForm, setPropForm] = useState({
     name: "",
@@ -234,6 +236,18 @@ export function PropertiesRoomsPage() {
     }
   };
 
+  const handleDeleteRoom = async () => {
+    if (!deleteRoomTarget) return;
+    try {
+      await apiRequest(`/rooms/${deleteRoomTarget.id}`, { method: "DELETE" });
+      toast({ title: "Room deleted" });
+      reloadAll();
+    } catch (err) {
+      toast({ variant: "error", title: "Delete failed", description: err instanceof ApiError ? err.message : "" });
+      throw err;
+    }
+  };
+
   if (loading) {
     return <PropertiesRoomsSkeleton />;
   }
@@ -320,20 +334,34 @@ export function PropertiesRoomsPage() {
                 ))}
               </div>
 
-              {can("rooms", "edit") && (
+              {(can("rooms", "edit") || can("rooms", "delete")) && (
                 <div className="pt-2 border-t flex items-center gap-2">
-                  <Select
-                    className="h-8 text-xs flex-1"
-                    value={rm.status}
-                    onChange={(e) => changeRoomStatus(rm.id, e.target.value)}
-                  >
-                    <option value="available">Available</option>
-                    <option value="occupied">Occupied</option>
-                    <option value="cleaning">Cleaning</option>
-                    <option value="maintenance">Maintenance</option>
-                    <option value="out_of_service">Out of Service</option>
-                  </Select>
-                  <Button size="sm" variant="outline" onClick={() => openRoomModal(rm)}>Edit</Button>
+                  {can("rooms", "edit") && (
+                    <>
+                      <Select
+                        className="h-8 text-xs flex-1"
+                        value={rm.status}
+                        onChange={(e) => changeRoomStatus(rm.id, e.target.value)}
+                      >
+                        <option value="available">Available</option>
+                        <option value="occupied">Occupied</option>
+                        <option value="cleaning">Cleaning</option>
+                        <option value="maintenance">Maintenance</option>
+                        <option value="out_of_service">Out of Service</option>
+                      </Select>
+                      <Button size="sm" variant="outline" onClick={() => openRoomModal(rm)}>Edit</Button>
+                    </>
+                  )}
+                  {can("rooms", "delete") && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      title="Delete Room"
+                      onClick={() => setDeleteRoomTarget(rm)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5 text-red-500" />
+                    </Button>
+                  )}
                 </div>
               )}
             </CardContent>
@@ -404,6 +432,14 @@ export function PropertiesRoomsPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDeleteDialog
+        open={Boolean(deleteRoomTarget)}
+        onOpenChange={(v) => !v && setDeleteRoomTarget(null)}
+        title={`Delete Room ${deleteRoomTarget?.room_number || ""}?`}
+        description="This room will be archived and hidden from future bookings. Historical stays and invoices remain intact."
+        onConfirm={handleDeleteRoom}
+      />
     </div>
   );
 }

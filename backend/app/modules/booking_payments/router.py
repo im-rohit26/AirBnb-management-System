@@ -43,6 +43,10 @@ def _require_create(current_user: User = Depends(get_current_user)) -> User:
     return _require_payments_access("create", current_user)
 
 
+def _require_delete(current_user: User = Depends(get_current_user)) -> User:
+    return _require_payments_access("delete", current_user)
+
+
 class RecordPaymentRequest(BaseModel):
     booking_id: Optional[str] = None
     invoice_id: Optional[str] = None
@@ -91,8 +95,12 @@ def sync_booking_invoices_payment_status(db: Session, booking: Booking) -> None:
 
         if booking.payment_method:
             inv.payment_method = booking.payment_method
+        elif inv.amount_paid == Decimal("0.00"):
+            inv.payment_method = None
         if booking.payments:
             inv.payment_reference = booking.payments[-1].reference_number or inv.payment_reference
+        elif inv.amount_paid == Decimal("0.00"):
+            inv.payment_reference = None
 
         # Refresh PDF to reflect updated payment status & balance due
         if inv.pdf_storage_path:
@@ -372,3 +380,58 @@ def export_payments_csv(
         media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="easystay_payments_history.csv"'},
     )
+
+
+@router.delete("/{payment_id}")
+def delete_guest_payment(
+    payment_id: str,
+    current_user: User = Depends(_require_delete),
+    db: Session = Depends(get_db),
+):
+    pay = db.query(BookingPayment).filter(BookingPayment.id == payment_id).first()
+    if not pay:
+        raise HTTPException(status_code=404, detail="Payment record not found.")
+
+    booking = (
+        db.query(Booking)
+        .options(joinedload(Booking.payments))
+        .filter(Booking.id == pay.booking_id, Booking.deleted_at.is_(None))
+        .first()
+    )
+    if not booking:
+        raise HTTPException(status_code=404, detail="Associated booking not found.")
+
+    old_vals = {
+        "payment_id": pay.id,
+        "amount": money(pay.amount),
+        "method": pay.payment_method,
+        "reference": pay.reference_number,
+    }
+    db.delete(pay)
+    db.flush()
+
+    remaining = (
+        db.query(BookingPayment)
+        .filter(BookingPayment.booking_id == booking.id)
+        .order_by(BookingPayment.payment_date.asc(), BookingPayment.created_at.asc())
+        .all()
+    )
+    new_received = money(sum((Decimal(str(p.amount)) for p in remaining), Decimal("0.00")))
+    booking.amount_received = new_received
+    booking.outstanding_amount = max(
+        Decimal("0.00"), money(Decimal(str(booking.total_amount)) - new_received)
+    )
+    if booking.outstanding_amount == Decimal("0.00"):
+        booking.payment_status = "paid"
+    elif new_received > Decimal("0.00"):
+        booking.payment_status = "partial"
+    else:
+        booking.payment_status = "unpaid"
+    booking.payment_method = remaining[-1].payment_method if remaining else None
+    db.flush()
+    db.refresh(booking)
+
+    sync_booking_invoices_payment_status(db, booking)
+    record_audit(db, current_user.id, "DELETE_GUEST_PAYMENT", "booking", booking.id, old_values=old_vals)
+    db.commit()
+    return {"message": "Payment deleted.", "booking_id": booking.id}

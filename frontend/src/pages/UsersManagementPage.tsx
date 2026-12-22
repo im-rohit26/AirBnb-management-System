@@ -1,10 +1,12 @@
 import React, { useState } from "react";
-import { Plus, ShieldCheck, UserX, UserCheck } from "lucide-react";
+import { Plus, ShieldCheck, Trash2, UserX, UserCheck } from "lucide-react";
 import { apiRequest, ApiError } from "@/lib/api";
 import { invalidateQueries, useCachedQuery } from "@/lib/queryCache";
+import { useAuth } from "@/contexts/AuthContext";
 import { Badge, statusBadgeVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { ConfirmDeleteDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -48,10 +50,12 @@ const MODULES = [
 ];
 
 export function UsersManagementPage() {
+  const { user: currentUser } = useAuth();
   const { toast } = useToast();
   const [createOpen, setCreateOpen] = useState(false);
   const [permUser, setPermUser] = useState<UserRow | null>(null);
   const [permDraft, setPermDraft] = useState<UserRow["permissions"]>([]);
+  const [deleteTarget, setDeleteTarget] = useState<UserRow | null>(null);
 
   const [form, setForm] = useState({
     full_name: "",
@@ -136,6 +140,18 @@ export function UsersManagementPage() {
     invalidateUsers();
   };
 
+  const handleDeleteUser = async () => {
+    if (!deleteTarget) return;
+    try {
+      await apiRequest(`/users/${deleteTarget.id}`, { method: "DELETE" });
+      toast({ title: "User deleted and archived" });
+      invalidateUsers();
+    } catch (err) {
+      toast({ variant: "error", title: "Could not delete user", description: err instanceof ApiError ? err.message : "" });
+      throw err;
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -183,16 +199,26 @@ export function UsersManagementPage() {
                     </Badge>
                   </td>
                   <td className="py-3 px-4 text-xs">{u.is_first_login ? "Pending 1st Login" : "Verified"}</td>
-                  <td className="py-3 px-4 text-right space-x-2">
+                  <td className="py-3 px-4 text-right space-x-1 whitespace-nowrap">
                     {u.role !== "super_admin" && (
                       <>
                         <Button size="sm" variant="outline" onClick={() => openPermissions(u)}>
                           <ShieldCheck className="h-3.5 w-3.5" /> Permissions
                         </Button>
-                        <Button size="sm" variant="ghost" onClick={() => toggleActive(u)}>
-                          {u.is_active ? <UserX className="h-4 w-4 text-red-600" /> : <UserCheck className="h-4 w-4 text-emerald-600" />}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          title={u.is_active ? "Deactivate User" : "Activate User"}
+                          onClick={() => toggleActive(u)}
+                        >
+                          {u.is_active ? <UserX className="h-4 w-4 text-amber-600" /> : <UserCheck className="h-4 w-4 text-emerald-600" />}
                         </Button>
                       </>
+                    )}
+                    {u.id !== currentUser?.id && (
+                      <Button size="sm" variant="ghost" title="Delete User" onClick={() => setDeleteTarget(u)}>
+                        <Trash2 className="h-4 w-4 text-red-500" />
+                      </Button>
                     )}
                   </td>
                 </tr>
@@ -263,6 +289,14 @@ export function UsersManagementPage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDeleteDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(v) => !v && setDeleteTarget(null)}
+        title={`Delete user "${deleteTarget?.full_name || ""}"?`}
+        description="This account will be permanently archived, deactivated, and signed out of all active sessions."
+        onConfirm={handleDeleteUser}
+      />
     </div>
   );
 }

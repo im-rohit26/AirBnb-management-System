@@ -10,6 +10,7 @@ import {
   Landmark,
   Plus,
   Search,
+  Trash2,
   Wallet,
 } from "lucide-react";
 import { apiRequest, ApiError, fetchAuthorizedBlob } from "@/lib/api";
@@ -19,6 +20,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Badge, statusBadgeVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { ConfirmDeleteDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -110,6 +112,7 @@ export function PaymentsPage() {
   // Invoice preview
   const [previewInv, setPreviewInv] = useState<InvoiceRecord | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<PaymentHistoryRow | null>(null);
 
   const qs = new URLSearchParams();
   if (debouncedSearch) qs.set("search", debouncedSearch);
@@ -223,6 +226,23 @@ export function PaymentsPage() {
   };
 
   const canCreate = can("payments", "create") || can("invoices", "create") || can("bookings", "edit");
+  const canDelete = can("payments", "delete") || can("invoices", "delete") || can("bookings", "delete");
+
+  const handleDeletePayment = async () => {
+    if (!deleteTarget) return;
+    try {
+      await apiRequest(`/payments/${deleteTarget.id}`, { method: "DELETE" });
+      toast({ title: "Payment deleted", description: "Booking and invoice balances recalculated." });
+      invalidatePaymentRelated();
+    } catch (err) {
+      toast({
+        variant: "error",
+        title: "Delete failed",
+        description: err instanceof ApiError ? err.message : "Could not delete payment.",
+      });
+      throw err;
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -396,13 +416,14 @@ export function PaymentsPage() {
                   <th className="py-3 px-4">REFERENCE</th>
                   <th className="py-3 px-4 text-right">AMOUNT</th>
                   <th className="py-3 px-4 text-right">STATUS</th>
+                  {canDelete && <th className="py-3 px-4 text-right">ACTION</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
                 {loading ? (
                   Array.from({ length: 6 }).map((_, idx) => (
                     <tr key={idx}>
-                      {Array.from({ length: 7 }).map((__, col) => (
+                      {Array.from({ length: canDelete ? 8 : 7 }).map((__, col) => (
                         <td key={col} className="py-3.5 px-4">
                           <Skeleton className={`h-4 ${col === 6 ? "w-20 ml-auto" : "w-24"}`} />
                         </td>
@@ -411,7 +432,7 @@ export function PaymentsPage() {
                   ))
                 ) : history.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-10 text-center text-slate-500">
+                    <td colSpan={canDelete ? 8 : 7} className="py-10 text-center text-slate-500">
                       No recorded payments match the current filters.
                     </td>
                   </tr>
@@ -457,6 +478,18 @@ export function PaymentsPage() {
                           {row.status === "completed" ? "Completed" : "Partial"}
                         </Badge>
                       </td>
+                      {canDelete && (
+                        <td className="py-3 px-4 text-right">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            title="Delete Payment"
+                            onClick={() => setDeleteTarget(row)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5 text-red-500" />
+                          </Button>
+                        </td>
+                      )}
                     </tr>
                   ))
                 )}
@@ -649,6 +682,14 @@ export function PaymentsPage() {
           invalidatePaymentRelated();
         }}
         canEdit={can("invoices", "edit")}
+      />
+
+      <ConfirmDeleteDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(v) => !v && setDeleteTarget(null)}
+        title="Delete payment entry?"
+        description={`Remove the ${formatCurrency(deleteTarget?.amount || 0, sym)} payment for ${deleteTarget?.guest_name || "this guest"}? Booking and invoice balances will be updated automatically.`}
+        onConfirm={handleDeletePayment}
       />
     </div>
   );

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Eye, Plus, Search, UserCheck } from "lucide-react";
+import { Eye, Plus, Search, Trash2, UserCheck } from "lucide-react";
 import { apiRequest, ApiError } from "@/lib/api";
 import { fetchWithCache, invalidateQueries, useCachedQuery, useDebouncedValue } from "@/lib/queryCache";
 import { formatCurrency } from "@/lib/utils";
@@ -8,6 +8,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Badge, statusBadgeVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { ConfirmDeleteDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -77,6 +78,7 @@ export function GuestsPage() {
   const [detail, setDetail] = useState<GuestDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<GuestRow | null>(null);
 
   const qs = debouncedSearch ? `?search=${encodeURIComponent(debouncedSearch)}` : "";
   const {
@@ -146,6 +148,19 @@ export function GuestsPage() {
       setDetail(d);
     } finally {
       setDetailLoading(false);
+    }
+  };
+
+  const handleDeleteGuest = async () => {
+    if (!deleteTarget) return;
+    try {
+      await apiRequest(`/guests/${deleteTarget.id}`, { method: "DELETE" });
+      toast({ title: "Guest archived" });
+      invalidateQueries(["guests:", "guest:", "bookings:", "dashboard:"]);
+      refetch();
+    } catch (err) {
+      toast({ variant: "error", title: "Could not delete guest", description: err instanceof ApiError ? err.message : "" });
+      throw err;
     }
   };
 
@@ -221,12 +236,17 @@ export function GuestsPage() {
                   </td>
                   <td className="py-3 px-4 text-right font-medium">{g.total_bookings}</td>
                   <td className="py-3 px-4 text-right font-semibold text-[#0F2942]">{formatCurrency(g.total_spent)}</td>
-                  <td className="py-3 px-4 text-right space-x-2">
+                  <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
                     <Button size="sm" variant="outline" onClick={() => viewDetail(g.id)}>
                       <Eye className="h-3.5 w-3.5" /> Profile
                     </Button>
                     {can("guests", "edit") && (
                       <Button size="sm" variant="ghost" onClick={() => openEdit(g)}>Edit</Button>
+                    )}
+                    {can("guests", "delete") && (
+                      <Button size="sm" variant="ghost" title="Delete Guest" onClick={() => setDeleteTarget(g)}>
+                        <Trash2 className="h-3.5 w-3.5 text-red-500" />
+                      </Button>
                     )}
                   </td>
                 </tr>
@@ -349,6 +369,14 @@ export function GuestsPage() {
           )}
         </DialogContent>
       </Dialog>
+
+      <ConfirmDeleteDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(v) => !v && setDeleteTarget(null)}
+        title={`Delete guest "${deleteTarget?.full_name || ""}"?`}
+        description="This guest profile will be archived and removed from the directory. Past bookings and invoices remain preserved."
+        onConfirm={handleDeleteGuest}
+      />
     </div>
   );
 }

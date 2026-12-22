@@ -373,3 +373,148 @@ def test_password_reset_duplicate_guest_and_notifications(client: TestClient):
     )
     assert relogin.status_code == 200
     assert relogin.json()["requires_otp"] is False
+
+
+def test_delete_endpoints_and_guards(client: TestClient):
+    login = client.post("/api/v1/auth/login", json={"email": "owner@hostledger.com", "password": "Owner@12345"})
+    assert login.status_code == 200
+    hdr = _auth_header(login.json()["access_token"])
+
+    props = client.get("/api/v1/properties", headers=hdr).json()
+    prop_id = props[0]["id"]
+
+    # Create disposable room & guest
+    rm = client.post(
+        "/api/v1/rooms",
+        headers=hdr,
+        json={
+            "property_id": prop_id,
+            "room_number": "999",
+            "room_name": "Test Delete Suite",
+            "room_type": "Suite",
+            "max_occupancy": 2,
+            "default_price_per_night": "100.00",
+        },
+    )
+    assert rm.status_code == 201
+    room_id = rm.json()["id"]
+
+    gs = client.post(
+        "/api/v1/guests",
+        headers=hdr,
+        json={"full_name": "Delete Guard Guest", "phone": "+264 81 555 0199"},
+    )
+    assert gs.status_code == 201
+    guest_id = gs.json()["id"]
+
+    ci = (date.today() + timedelta(days=60)).isoformat()
+    co = (date.today() + timedelta(days=62)).isoformat()
+    bk = client.post(
+        "/api/v1/bookings",
+        headers=hdr,
+        json={
+            "property_id": prop_id,
+            "guest_id": guest_id,
+            "booking_source": "direct_phone",
+            "check_in_date": ci,
+            "check_out_date": co,
+            "room_ids": [room_id],
+            "price_per_night": "100.00",
+            "amount_received": "50.00",
+            "payment_method": "cash",
+        },
+    )
+    assert bk.status_code == 201
+    booking = bk.json()
+    booking_id = booking["id"]
+    payment_id = booking["payments"][0]["id"]
+
+    # Generate invoice
+    inv = client.post(f"/api/v1/bookings/{booking_id}/invoices", headers=hdr, json={})
+    assert inv.status_code == 201
+    invoice_id = inv.json()["id"]
+
+    # Guards prevent deleting room, guest, or booking while active/linked
+    assert client.delete(f"/api/v1/rooms/{room_id}", headers=hdr).status_code == 400
+    assert client.delete(f"/api/v1/guests/{guest_id}", headers=hdr).status_code == 400
+    assert client.delete(f"/api/v1/bookings/{booking_id}", headers=hdr).status_code == 400
+
+    # Delete guest payment -> recalculates booking and syncs invoice
+    del_pay = client.delete(f"/api/v1/payments/{payment_id}", headers=hdr)
+    assert del_pay.status_code == 200
+    refreshed_bk = client.get(f"/api/v1/bookings/{booking_id}", headers=hdr).json()
+    assert Decimal(refreshed_bk["amount_received"]) == Decimal("0.00")
+    assert refreshed_bk["payment_status"] == "unpaid"
+    refreshed_inv = client.get(f"/api/v1/invoices/{invoice_id}", headers=hdr).json()
+    assert refreshed_inv["payment_status"] == "unpaid"
+
+    # Still cannot delete booking until active invoice is voided
+    assert client.delete(f"/api/v1/bookings/{booking_id}", headers=hdr).status_code == 400
+    assert client.post(f"/api/v1/invoices/{invoice_id}/void", headers=hdr, json={"reason": "Cleanup"}).status_code == 200
+
+    # Now booking, room, and guest can be deleted
+    assert client.delete(f"/api/v1/bookings/{booking_id}", headers=hdr).status_code == 200
+    assert client.get(f"/api/v1/bookings/{booking_id}", headers=hdr).status_code == 404
+    assert client.delete(f"/api/v1/rooms/{room_id}", headers=hdr).status_code == 200
+    assert client.delete(f"/api/v1/guests/{guest_id}", headers=hdr).status_code == 200
+
+    # Staff, Attendance, and Staff Payment (including receipt cascade) delete
+    st = client.post(
+        "/api/v1/staff",
+        headers=hdr,
+        json={
+            "property_id": prop_id,
+            "full_name": "Temp Cleaner",
+            "phone": "+264 81 555 0200",
+            "job_role": "cleaner",
+            "joining_date": date.today().isoformat(),
+            "daily_wage": "30.00",
+        },
+    )
+    assert st.status_code == 201
+    staff_id = st.json()["id"]
+
+    att_day = (date.today() - timedelta(days=1)).isoformat()
+    att = client.post(
+        "/api/v1/attendance",
+        headers=hdr,
+        json={"staff_id": staff_id, "attendance_date": att_day, "status": "present"},
+    )
+    assert att.status_code == 201
+    att_id = att.json()["id"]
+
+    sp = client.post(
+        "/api/v1/staff-payments",
+        headers=hdr,
+        json={
+            "staff_id": staff_id,
+            "payment_date": date.today().isoformat(),
+            "period_start": att_day,
+            "period_end": att_day,
+            "amount_paid": "30.00",
+            "payment_method": "cash",
+        },
+    )
+    assert sp.status_code == 201
+    sp_id = sp.json()["id"]
+    assert client.post(f"/api/v1/staff-payments/{sp_id}/receipt", headers=hdr).status_code == 201
+
+    assert client.delete(f"/api/v1/staff-payments/{sp_id}", headers=hdr).status_code == 200
+    assert client.delete(f"/api/v1/attendance/{att_id}", headers=hdr).status_code == 200
+    assert client.delete(f"/api/v1/staff/{staff_id}", headers=hdr).status_code == 200
+
+    # User delete + self-delete guard
+    me = client.get("/api/v1/auth/me", headers=hdr).json()
+    assert client.delete(f"/api/v1/users/{me['id']}", headers=hdr).status_code == 400
+    usr = client.post(
+        "/api/v1/users",
+        headers=hdr,
+        json={
+            "full_name": "Temp Admin",
+            "email": "temp.delete@hostledger.com",
+            "password": "TempPassword@123",
+            "role_name": "staff_admin",
+        },
+    )
+    assert usr.status_code == 201
+    assert client.delete(f"/api/v1/users/{usr.json()['id']}", headers=hdr).status_code == 200

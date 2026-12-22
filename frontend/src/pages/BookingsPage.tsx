@@ -1,16 +1,18 @@
 import React, { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Eye, Plus, Search } from "lucide-react";
-import { apiRequest } from "@/lib/api";
+import { Eye, Plus, Search, Trash2 } from "lucide-react";
+import { apiRequest, ApiError } from "@/lib/api";
 import { invalidateQueries, useCachedQuery, useDebouncedValue } from "@/lib/queryCache";
 import { formatCurrency, formatSourceLabel } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
 import { Badge, statusBadgeVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { ConfirmDeleteDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useToast } from "@/components/ui/toast";
 import { BookingWizardModal } from "@/components/bookings/BookingWizardModal";
 
 interface BookingRow {
@@ -33,12 +35,14 @@ export function BookingsPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { can } = useAuth();
+  const { toast } = useToast();
 
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebouncedValue(search.trim(), 300);
   const [sourceFilter, setSourceFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [wizardOpen, setWizardOpen] = useState(searchParams.get("action") === "new");
+  const [deleteTarget, setDeleteTarget] = useState<BookingRow | null>(null);
 
   const qs = new URLSearchParams();
   if (debouncedSearch) qs.set("search", debouncedSearch);
@@ -66,6 +70,19 @@ export function BookingsPage() {
   const propertyId = propertiesData?.[0]?.id || "";
   const currencySymbol = propertiesData?.[0]?.currency_symbol || "$";
   const loading = isLoading && !bookingsData;
+
+  const handleDeleteBooking = async () => {
+    if (!deleteTarget) return;
+    try {
+      await apiRequest(`/bookings/${deleteTarget.id}`, { method: "DELETE" });
+      toast({ title: "Booking deleted" });
+      invalidateQueries(["bookings:", "dashboard:", "calendar:", "rooms:", "notifications:", "reports:"]);
+      refetch();
+    } catch (err) {
+      toast({ variant: "error", title: "Could not delete booking", description: err instanceof ApiError ? err.message : "" });
+      throw err;
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -194,10 +211,15 @@ export function BookingsPage() {
                         <span className="text-slate-400">Restricted</span>
                       )}
                     </td>
-                    <td className="py-3 px-4 text-right">
+                    <td className="py-3 px-4 text-right whitespace-nowrap space-x-1">
                       <Button size="sm" variant="outline" onClick={() => navigate(`/bookings/${b.id}`)}>
                         <Eye className="h-3.5 w-3.5" /> Manage
                       </Button>
+                      {can("bookings", "delete") && b.status !== "checked_in" && (
+                        <Button size="sm" variant="ghost" title="Delete Booking" onClick={() => setDeleteTarget(b)}>
+                          <Trash2 className="h-3.5 w-3.5 text-red-500" />
+                        </Button>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -219,6 +241,14 @@ export function BookingsPage() {
           }}
         />
       )}
+
+      <ConfirmDeleteDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(v) => !v && setDeleteTarget(null)}
+        title={`Delete booking ${deleteTarget?.booking_reference || ""}?`}
+        description="This booking will be archived and removed from the calendar. Bookings with recorded payments or active invoices must have those cleared first."
+        onConfirm={handleDeleteBooking}
+      />
     </div>
   );
 }

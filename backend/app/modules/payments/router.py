@@ -376,3 +376,36 @@ def get_receipt_signed_url(
     base_url = str(request.base_url).rstrip("/")
     signed_url = storage_service.create_signed_url(receipt.pdf_storage_path, expires_in=120, base_api_url=base_url)
     return {"signed_url": signed_url, "receipt_number": receipt.receipt_number}
+
+
+@router.delete("/{payment_id}")
+def delete_staff_payment(
+    payment_id: str,
+    current_user: User = Depends(require_permission("staff_payments", "delete")),
+    db: Session = Depends(get_db),
+):
+    payment = (
+        db.query(StaffPayment)
+        .options(joinedload(StaffPayment.receipt))
+        .filter(StaffPayment.id == payment_id)
+        .first()
+    )
+    if not payment:
+        raise HTTPException(status_code=404, detail="Staff payment record not found.")
+
+    record_audit(
+        db,
+        current_user.id,
+        "DELETE_STAFF_PAYMENT",
+        "staff_payment",
+        payment.id,
+        old_values={
+            "payment_reference": payment.payment_reference,
+            "staff_id": payment.staff_id,
+            "amount_paid": payment.amount_paid,
+            "had_receipt": payment.receipt is not None,
+        },
+    )
+    db.delete(payment)
+    db.commit()
+    return {"message": "Staff payment deleted."}

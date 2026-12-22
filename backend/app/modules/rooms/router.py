@@ -201,6 +201,21 @@ def delete_room(
     room = db.query(Room).filter(Room.id == room_id, Room.deleted_at.is_(None)).first()
     if not room:
         raise HTTPException(status_code=404, detail="Room not found.")
+    has_active_booking = (
+        db.query(BookingRoom.id)
+        .join(Booking, Booking.id == BookingRoom.booking_id)
+        .filter(
+            BookingRoom.room_id == room_id,
+            Booking.deleted_at.is_(None),
+            Booking.status.in_(ACTIVE_BOOKING_STATUSES),
+        )
+        .first()
+    )
+    if has_active_booking:
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot delete room with active or upcoming bookings. Cancel or reassign those bookings first.",
+        )
     room.deleted_at = datetime.now(timezone.utc)
     record_audit(db, current_user.id, "DELETE_ROOM", "room", room.id)
     db.commit()

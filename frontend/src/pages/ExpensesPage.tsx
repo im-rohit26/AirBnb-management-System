@@ -7,6 +7,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { ConfirmDeleteDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -27,6 +28,7 @@ export function ExpensesPage() {
   const { can } = useAuth();
   const { toast } = useToast();
   const [open, setOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ExpenseRow | null>(null);
 
   const [form, setForm] = useState({
     category: "utilities",
@@ -79,11 +81,16 @@ export function ExpensesPage() {
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!window.confirm("Delete this expense record?")) return;
-    await apiRequest(`/expenses/${id}`, { method: "DELETE" });
-    toast({ title: "Expense deleted" });
-    invalidateExpenseRelated();
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    try {
+      await apiRequest(`/expenses/${deleteTarget.id}`, { method: "DELETE" });
+      toast({ title: "Expense deleted" });
+      invalidateExpenseRelated();
+    } catch (err) {
+      toast({ variant: "error", title: "Could not delete expense", description: err instanceof ApiError ? err.message : "" });
+      throw err;
+    }
   };
 
   return (
@@ -138,7 +145,7 @@ export function ExpensesPage() {
                   <td className="py-3 px-4 text-right font-semibold text-red-700">{formatCurrency(ex.amount, sym)}</td>
                   <td className="py-3 px-4 text-right">
                     {can("expenses", "delete") && (
-                      <Button size="sm" variant="ghost" onClick={() => handleDelete(ex.id)}>
+                      <Button size="sm" variant="ghost" title="Delete Expense" onClick={() => setDeleteTarget(ex)}>
                         <Trash2 className="h-3.5 w-3.5 text-red-500" />
                       </Button>
                     )}
@@ -186,6 +193,14 @@ export function ExpensesPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDeleteDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(v) => !v && setDeleteTarget(null)}
+        title="Delete expense record?"
+        description={`Remove "${deleteTarget?.description || ""}" (${formatCurrency(deleteTarget?.amount || 0, sym)}) from operating expenses?`}
+        onConfirm={handleDelete}
+      />
     </div>
   );
 }

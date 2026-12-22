@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { ClipboardCheck, History } from "lucide-react";
+import { ClipboardCheck, History, Trash2 } from "lucide-react";
 import { apiRequest, ApiError } from "@/lib/api";
 import { invalidateQueries, useCachedQuery } from "@/lib/queryCache";
 import { formatCurrency } from "@/lib/utils";
@@ -7,6 +7,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Badge, statusBadgeVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ConfirmDeleteDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -57,6 +58,7 @@ export function AttendancePage() {
   const [auditOpen, setAuditOpen] = useState(false);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<AttendanceRecord | null>(null);
 
   const { data: staffData } = useCachedQuery<StaffOption[]>(
     "staff:list",
@@ -118,6 +120,20 @@ export function AttendancePage() {
       setAuditLogs(logs);
     } finally {
       setAuditLoading(false);
+    }
+  };
+
+  const handleDeleteAttendance = async () => {
+    if (!deleteTarget) return;
+    try {
+      await apiRequest(`/attendance/${deleteTarget.id}`, { method: "DELETE" });
+      toast({ title: "Attendance record deleted" });
+      invalidateQueries(["attendance:", "staff:", "staff-payments:", "notifications:", "dashboard:", "reports:"]);
+      refetchRecords();
+      refetchSummary();
+    } catch (err) {
+      toast({ variant: "error", title: "Could not delete attendance", description: err instanceof ApiError ? err.message : "" });
+      throw err;
     }
   };
 
@@ -245,10 +261,15 @@ export function AttendancePage() {
                   <td className="py-2.5 px-4"><Badge variant={statusBadgeVariant(r.status)}>{r.status.replace("_", " ")}</Badge></td>
                   <td className="py-2.5 px-4 text-right font-semibold">{r.work_units}</td>
                   <td className="py-2.5 px-4 text-slate-500">{r.notes || "—"}</td>
-                  <td className="py-2.5 px-4 text-right">
+                  <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-1">
                     <Button size="sm" variant="ghost" onClick={() => viewAudit(r.id)}>
                       <History className="h-3.5 w-3.5" /> History
                     </Button>
+                    {can("attendance", "delete") && (
+                      <Button size="sm" variant="ghost" title="Delete Attendance" onClick={() => setDeleteTarget(r)}>
+                        <Trash2 className="h-3.5 w-3.5 text-red-500" />
+                      </Button>
+                    )}
                   </td>
                 </tr>
               ))
@@ -280,6 +301,14 @@ export function AttendancePage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDeleteDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(v) => !v && setDeleteTarget(null)}
+        title="Delete attendance record?"
+        description={`Remove the ${deleteTarget?.status.replace("_", " ") || ""} entry for ${deleteTarget?.staff_name || ""} on ${deleteTarget?.attendance_date || ""}?`}
+        onConfirm={handleDeleteAttendance}
+      />
     </div>
   );
 }

@@ -202,3 +202,30 @@ def get_attendance_audit(
         }
         for l in logs
     ]
+
+
+@router.delete("/{attendance_id}")
+def delete_attendance(
+    attendance_id: str,
+    current_user: User = Depends(require_permission("attendance", "delete")),
+    db: Session = Depends(get_db),
+):
+    rec = db.query(StaffAttendance).filter(StaffAttendance.id == attendance_id).first()
+    if not rec:
+        raise HTTPException(status_code=404, detail="Attendance record not found.")
+    record_audit(
+        db,
+        current_user.id,
+        "DELETE_ATTENDANCE",
+        "staff_attendance",
+        rec.id,
+        old_values={
+            "staff_id": rec.staff_id,
+            "date": rec.attendance_date,
+            "status": rec.status,
+            "work_units": rec.work_units,
+        },
+    )
+    db.delete(rec)
+    db.commit()
+    return {"message": "Attendance record deleted."}

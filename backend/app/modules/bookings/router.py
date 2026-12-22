@@ -741,3 +741,50 @@ def record_booking_payment(
     )
     db.commit()
     return get_booking_detail(booking.id, current_user, db)
+
+
+@router.delete("/{booking_id}")
+def delete_booking(
+    booking_id: str,
+    current_user: User = Depends(require_permission("bookings", "delete")),
+    db: Session = Depends(get_db),
+):
+    booking = db.query(Booking).filter(Booking.id == booking_id, Booking.deleted_at.is_(None)).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found.")
+    if booking.status == "checked_in":
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot delete a currently checked-in booking. Check out or cancel it first.",
+        )
+
+    has_payments = db.query(BookingPayment.id).filter(BookingPayment.booking_id == booking.id).first() is not None
+    if has_payments or Decimal(str(booking.amount_received)) > Decimal("0.00"):
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot delete a booking with recorded payments. Delete those payments first.",
+        )
+
+    has_active_invoice = (
+        db.query(Invoice.id)
+        .filter(Invoice.booking_id == booking.id, Invoice.status != "void")
+        .first()
+        is not None
+    )
+    if has_active_invoice:
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot delete a booking with active invoices. Void the invoice(s) first.",
+        )
+
+    booking.deleted_at = datetime.now(timezone.utc)
+    record_audit(
+        db,
+        current_user.id,
+        "DELETE_BOOKING",
+        "booking",
+        booking.id,
+        old_values={"booking_reference": booking.booking_reference, "status": booking.status},
+    )
+    db.commit()
+    return {"message": "Booking deleted."}

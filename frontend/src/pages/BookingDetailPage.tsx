@@ -8,6 +8,7 @@ import {
   FileText,
   LogIn,
   LogOut,
+  Trash2,
 } from "lucide-react";
 import { apiRequest, ApiError } from "@/lib/api";
 import { invalidateQueries, useCachedQuery } from "@/lib/queryCache";
@@ -16,6 +17,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Badge, statusBadgeVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ConfirmDeleteDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -93,6 +95,8 @@ export function BookingDetailPage() {
   const [generatingInv, setGeneratingInv] = useState(false);
   const [previewInvoice, setPreviewInvoice] = useState<InvoiceRecord | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [deleteBookingOpen, setDeleteBookingOpen] = useState(false);
+  const [deletePaymentTarget, setDeletePaymentTarget] = useState<{ id: string; amount: string; payment_date: string } | null>(null);
 
   const {
     data: booking,
@@ -202,6 +206,33 @@ export function BookingDetailPage() {
     setPreviewOpen(true);
   };
 
+  const handleDeleteBooking = async () => {
+    if (!booking) return;
+    try {
+      await apiRequest(`/bookings/${booking.id}`, { method: "DELETE" });
+      toast({ title: "Booking deleted" });
+      invalidateQueries(["bookings:", "dashboard:", "calendar:", "rooms:", "notifications:", "reports:"]);
+      navigate("/bookings");
+    } catch (err) {
+      toast({ variant: "error", title: "Could not delete booking", description: err instanceof ApiError ? err.message : "" });
+      throw err;
+    }
+  };
+
+  const handleDeletePayment = async () => {
+    if (!deletePaymentTarget) return;
+    try {
+      await apiRequest(`/payments/${deletePaymentTarget.id}`, { method: "DELETE" });
+      toast({ title: "Payment deleted", description: "Booking and invoice balances recalculated." });
+      invalidateBookingRelated();
+    } catch (err) {
+      toast({ variant: "error", title: "Could not delete payment", description: err instanceof ApiError ? err.message : "" });
+      throw err;
+    }
+  };
+
+  const canDeletePayment = can("payments", "delete") || can("invoices", "delete") || can("bookings", "delete");
+
   if (loading || !booking) {
     return <DetailPageSkeleton />;
   }
@@ -249,6 +280,11 @@ export function BookingDetailPage() {
           {can("invoices", "create") && (
             <Button size="sm" variant="secondary" onClick={() => setGenOpen(true)}>
               <FilePlus2 className="h-4 w-4" /> Generate Invoice
+            </Button>
+          )}
+          {can("bookings", "delete") && booking.status !== "checked_in" && (
+            <Button size="sm" variant="destructive" onClick={() => setDeleteBookingOpen(true)}>
+              <Trash2 className="h-4 w-4" /> Delete
             </Button>
           )}
         </div>
@@ -327,9 +363,21 @@ export function BookingDetailPage() {
                 ) : (
                   <div className="space-y-1.5">
                     {booking.payments.map((p) => (
-                      <div key={p.id} className="flex justify-between rounded border px-2.5 py-1.5">
+                      <div key={p.id} className="flex items-center justify-between rounded border px-2.5 py-1.5">
                         <span>{p.payment_date} • {p.payment_method}</span>
-                        <strong>{formatCurrency(p.amount, sym)}</strong>
+                        <div className="flex items-center gap-2">
+                          <strong>{formatCurrency(p.amount, sym)}</strong>
+                          {canDeletePayment && (
+                            <button
+                              type="button"
+                              title="Delete Payment"
+                              onClick={() => setDeletePaymentTarget(p)}
+                              className="text-red-500 hover:text-red-700 p-0.5 rounded"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -441,6 +489,22 @@ export function BookingDetailPage() {
           invalidateBookingRelated();
         }}
         canEdit={can("invoices", "edit")}
+      />
+
+      <ConfirmDeleteDialog
+        open={deleteBookingOpen}
+        onOpenChange={setDeleteBookingOpen}
+        title={`Delete booking ${booking.booking_reference}?`}
+        description="This booking will be archived and removed from the calendar. Any recorded payments or active invoices must be removed or voided first."
+        onConfirm={handleDeleteBooking}
+      />
+
+      <ConfirmDeleteDialog
+        open={Boolean(deletePaymentTarget)}
+        onOpenChange={(v) => !v && setDeletePaymentTarget(null)}
+        title="Delete payment entry?"
+        description={`Remove the ${formatCurrency(deletePaymentTarget?.amount || 0, sym)} payment recorded on ${deletePaymentTarget?.payment_date || ""}? Booking and invoice balances will be updated automatically.`}
+        onConfirm={handleDeletePayment}
       />
     </div>
   );
